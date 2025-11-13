@@ -1,47 +1,36 @@
-# blueprints/products.py
 import os
 import logging
-import requests
+import json  # <-- Added
 from flask import Blueprint, render_template, current_app, abort
 
 product_bp = Blueprint('products', __name__)
 
-API_TIMEOUT = 5  # seconds
 
-def safe_json(resp):
-    """
-    Try to decode JSON safely. Returns None on failure.
-    """
-    if not resp:
-        return None
-    # Quick checks
-    if not resp.ok:
-        current_app.logger.warning("Upstream returned non-OK status %s for %s", resp.status_code, resp.url)
-        return None
-    content_type = resp.headers.get("Content-Type", "")
-    # If there's no content or content-type doesn't look like json, still try if there is text
-    if "application/json" not in content_type and not resp.text.strip():
-        current_app.logger.info("Empty or non-JSON response from %s (Content-Type=%s)", resp.url, content_type)
-        return None
-    try:
-        return resp.json()
-    except (ValueError, requests.exceptions.JSONDecodeError) as e:
-        current_app.logger.warning("Failed to parse JSON from %s: %s; body=%r", resp.url, e, resp.text[:300])
-        return None
+# We no longer need:
+# - requests
+# - API_TIMEOUT
+# - safe_json()
+
 
 @product_bp.route('/product_detail/<int:id>')
 def product_detail(id: int):
+    """
+    Loads a single product's data from its local JSON file.
+    """
+    # Path to the specific product file: static/data/products/1.json, etc.
+    json_path = os.path.join(current_app.root_path, 'static', 'data', 'products', f"{id}.json")
+
     try:
-        resp = requests.get(f'https://fakestoreapi.com/products/{id}', timeout=API_TIMEOUT, headers={"Accept": "application/json"})
-    except requests.RequestException as e:
-        current_app.logger.error("Request to fakestoreapi failed: %s", e)
-        # You can return a custom error template or abort with 502
-        abort(502)
+        with open(json_path, 'r', encoding='utf-8') as f:
+            product_data = json.load(f)
+        return render_template('frontend/pages/product/product_detail.html', product=product_data)
 
-    data = safe_json(resp)
-    if data is None:
-        # fallback: render template with empty product or abort
-        current_app.logger.info("Using fallback for product id=%s", id)
-        return render_template('frontend/pages/product/product_detail.html', product={}), 502
+    except FileNotFoundError:
+        # This is the correct error if static/data/products/99.json doesn't exist
+        current_app.logger.warning(f"Product file not found for id: {id}")
+        abort(404)  # 404 Not Found
 
-    return render_template('frontend/pages/product/product_detail.html', product=data)
+    except Exception as e:
+        # Catch other errors (e.g., file permissions, corrupt JSON)
+        current_app.logger.error(f"Failed to load product {id} from JSON: {e}")
+        abort(500)  # 500 Internal Server Error
